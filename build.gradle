@@ -1,0 +1,77 @@
+plugins {
+    id 'java'
+    id 'org.springframework.boot' version '4.1.0' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
+}
+
+ext {
+    springBootVersion = '4.1.0'
+    springCloudVersion = '2025.1.2'
+}
+
+// 루트 프로젝트는 소스 코드가 없으므로 jar 파일을 만들지 않기 위해
+jar {
+    enabled = false
+}
+
+group = 'com.delivery'
+version = '0.0.1-SNAPSHOT'
+
+subprojects {
+    group = rootProject.group
+    version = rootProject.version
+
+    apply plugin: 'java'
+    apply plugin: 'io.spring.dependency-management'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(21)
+        }
+    }
+
+    repositories {
+        mavenCentral()
+    }
+
+    dependencyManagement {
+        imports {
+            mavenBom "org.springframework.boot:spring-boot-dependencies:${springBootVersion}"
+            mavenBom "org.springframework.cloud:spring-cloud-dependencies:${springCloudVersion}"
+        }
+    }
+
+    dependencies {
+        compileOnly 'org.projectlombok:lombok'
+        annotationProcessor 'org.projectlombok:lombok'
+        testCompileOnly 'org.projectlombok:lombok'
+        testAnnotationProcessor 'org.projectlombok:lombok'
+
+        testImplementation 'org.springframework.boot:spring-boot-starter-test'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs << '-parameters'
+    }
+
+    tasks.named('test') {
+        useJUnitPlatform()
+    }
+}
+
+// 실행 가능한 서버 모듈에만 Spring Boot 플러그인 적용 (lib 제외)
+configure([
+        project(':config-server'),
+        project(':eureka-server'),
+        project(':gateway-server'),
+        project(':member-server'),
+        project(':store-server'),
+        project(':order-server'),
+        project(':coupon-server'),
+        project(':dispatch-server'),
+        project(':notification-server')
+]) {
+    apply plugin: 'org.springframework.boot'
+}
