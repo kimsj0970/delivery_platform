@@ -1,0 +1,29 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IntelliJ
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# VS Code
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 환경 변수, 로그
+.env
+*.env
+logs/
+*.log
+
+config-server/src/main/resources/
+
+# 정리용 임시 폴더 (수동 삭제 예정)
+_to_delete/
