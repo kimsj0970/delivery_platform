@@ -1,0 +1,88 @@
+# 로컬 인프라: Redis, Kafka, Kafka UI
+# 실행: docker compose -f docker/docker-compose.yml up -d
+# MySQL은 PC에 설치된 것을 쓴다 (database는 서비스가 기동할 때 자동 생성).
+# 서비스(config, eureka, gateway, member ...)는 우선 IntelliJ에서 실행한다.
+
+services:
+  redis:
+    image: redis:7
+    container_name: dp-redis
+    # AOF(appendonly)로 쓰기 명령을 파일에 남겨 컨테이너가 재시작돼도 데이터가 유지된다.
+    # everysec: 1초마다 디스크에 반영 (성능과 안정성의 절충, 최악의 경우 1초치 유실)
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports:
+      # "호스트포트:컨테이너포트". 6379는 Redis 기본 포트라 양쪽을 같게 둔다.
+      - "6379:6379"
+    volumes:
+      # 컨테이너를 지워도 데이터가 남도록 named volume에 저장한다.
+      - redis_data:/data
+    # 컨테이너 상태 확인: ping에 PONG이 오면 정상
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s   # 5초마다 검사
+      timeout: 3s    # 3초 안에 응답이 없으면 실패
+      retries: 20    # 20번 연속 실패하면 unhealthy
+
+  kafka:
+    image: apache/kafka:3.9.1
+    container_name: dp-kafka
+    ports:
+      # 호스트(IntelliJ에서 실행하는 서비스)가 접속하는 포트. EXTERNAL 리스너와 같다.
+      # 29092(INTERNAL)와 9093(CONTROLLER)은 컨테이너 네트워크 안에서만 쓰므로 열지 않는다.
+      - "9092:9092"
+    environment:
+      # ---- KRaft 단일 노드 (ZooKeeper 없이 브로커 + 컨트롤러를 한 프로세스가 맡는다) ----
+      KAFKA_NODE_ID: 1                                  # 이 노드의 고유 번호
+      KAFKA_PROCESS_ROLES: broker,controller            # 메시지 처리(broker)와 메타데이터 관리(controller)를 겸한다
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093      # 컨트롤러 투표 참가자 (노드번호@호스트:포트). 노드가 1개라 자기 자신뿐이다
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER       # 컨트롤러 통신에 쓸 리스너 이름
+
+      # ---- 리스너: 안(컨테이너)과 밖(내 PC)의 접속 주소를 나눈 이유 ----
+      # Kafka는 처음 접속하면 "앞으로 이 주소로 접속하라"는 advertised 주소를 클라이언트에게 알려 주고,
+      # 클라이언트는 그 뒤로 그 주소로 다시 접속한다. 주소가 하나뿐이면 둘 중 한쪽은 접속이 끊긴다.
+      #   - 컨테이너 안(kafka-ui): "localhost"는 자기 자신 컨테이너를 가리켜서 Kafka에 닿지 않는다.
+      #                           그래서 도커 네트워크의 서비스 이름인 kafka:29092를 쓴다. (INTERNAL)
+      #   - 호스트(IntelliJ의 서비스): 도커 DNS의 "kafka"를 모른다.
+      #                           그래서 포트를 열어 둔 localhost:9092를 쓴다. (EXTERNAL)
+      # 서비스 application.yml의 bootstrap-servers는 localhost:9092로 맞춘다.
+      # LISTENERS: 컨테이너가 실제로 열고 기다리는 주소. 0.0.0.0은 모든 네트워크 인터페이스에서 받는다는 뜻이다.
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      # ADVERTISED_LISTENERS: 클라이언트에게 "이 주소로 접속하라"고 알려 주는 주소. (CONTROLLER는 클라이언트용이 아니라 제외)
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      # 리스너 이름별 보안 방식. 로컬 개발용이라 모두 암호화/인증 없는 PLAINTEXT
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      # 브로커끼리 통신할 때 쓸 리스너 (단일 노드라도 지정해야 기동된다)
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+
+      # ---- 브로커가 1대뿐이라 복제본을 1로 낮춘다 (기본값 3이면 토픽 생성/트랜잭션이 막힌다) ----
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1             # 컨슈머 오프셋 토픽
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1     # 트랜잭션 상태 토픽
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1                # 쓰기에 필요한 최소 동기화 복제본 수
+
+      KAFKA_NUM_PARTITIONS: 3                           # 토픽 생성 시 파티션 수 기본값
+      # 토픽 자동 생성 끔: 오타 난 토픽명으로 의도치 않은 토픽이 생기는 것을 막는다. 토픽은 직접 만든다.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    volumes:
+      # 컨테이너를 지워도 메시지와 토픽이 남도록 named volume에 저장한다.
+      - kafka_data:/var/lib/kafka/data
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: dp-kafka-ui
+    depends_on:
+      - kafka
+    ports:
+      # 호스트 8090 → 컨테이너 8080. 컨테이너 안의 Kafka UI는 8080에서 뜸
+      # 호스트 8080은 다른 프로그램이 자주 쓰므로 충돌을 피하려고 8090으로
+      # 접속: http://localhost:8090
+      # (게이트웨이는 8000이라 겹치지 않는다. 호스트 포트만 바꾸면 되고 컨테이너 내부 포트는 그대로 둔다)
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local                      # UI에 표시될 클러스터 이름
+      # Kafka UI도 컨테이너라서 호스트용 localhost:9092가 아니라 내부 주소(INTERNAL)로 접속한다.
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+volumes:
+  redis_data:
+  kafka_data:
+# 컨테이너가 지워지더라도 데이터가 사라지지 않도록 저장
