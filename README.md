@@ -1,0 +1,166 @@
+# delivery-platform
+
+배달 플랫폼 MSA (주문 · 배차 · 선착순 쿠폰). 기획서 기준 M0(기반) 단계.
+
+## 목적
+
+이 프로젝트는 대용량 트래픽에서 **동시성 문제 두 가지**를 정확하게 처리하는 것이 목적이다.
+
+1. **선착순 쿠폰**: 정해진 시각에 요청이 한꺼번에 몰려도 정해진 수량만 정확히 발급한다 (Redis Lua 원자 판정 + DB 조건부 UPDATE).
+2. **배차 콜 경쟁**: 주문(결제)이 들어오면 콜을 라이더 전원에게 동시에 보내고, 동시에 수락해도 정확히 한 명만 배정한다. 사용자 취소와 수락이 겹쳐도 결과는 배정과 취소 중 하나다.
+
+이 두 가지와 관계없는 단계는 줄이거나 뺐다.
+
+## 뺀 것과 이유
+
+| 뺀 것 | 이유 | 대신 |
+| --- | --- | --- |
+| payment 서비스 (결제 단계) | 두 목적과 관계가 없고, 결제 취소 보상 흐름만 늘린다 | 주문 생성을 결제 완료로 간주 |
+| rider 서비스 | 라이더 정보가 적어 서비스를 나눌 이유가 없다 | member에 `role = RIDER`로 두고, 위치는 member의 위도·경도 |
+| 가게의 주문 수락·거절 | 주문이 들어오면 바로 콜이 나가야 경쟁 상황을 곧바로 만들 수 있다. 수락 대기 감시와 거절 보상도 사라진다 | 주문 생성 즉시 배차 요청 |
+| 배차 라운드·거리(반경) 기반 후보 선정 | 후보를 고르는 로직은 경쟁과 관계가 없고, 전원에게 보내야 동시 수락 경쟁이 가장 커진다 | 라이더 전원에게 한 번에 콜 |
+| 라이더 출근·퇴근 상태, 앱 연결 확인, 콜 거절·픽업 전 취소 | 테스트 목적은 주문(결제) 직후 한꺼번에 몰리는 콜 수락 경쟁뿐이다 | 역할이 RIDER인 회원 전원에게 콜. 라이더는 수락만 한다 |
+| 배차 마감(15분 동안 아무도 수락하지 않으면 실패)과 지연 배달 우선순위 | 실제 서비스라면 오래 밀린 배달은 배달비를 올리는 등으로 우선순위를 높이겠지만, 이 프로젝트는 트래픽(수락 몰림) 재현이 목적이라 뺐다. 라이더 전원에게 콜이 가므로 부하 테스트에서는 대부분 바로 수락된다 | 아무도 수락하지 않은 주문은 `DISPATCHING`으로 남는다. 사용자는 배정 전까지 취소할 수 있다 |
+| 조리 완료 예상 시간, 픽업·도착 예상 시간(ETA) | 시간 계산 로직만 늘고 수락 경쟁과 관계가 없다. 조리 시간을 기다리면 콜이 늦게 나가 경쟁 상황도 흐려진다 | 주문 즉시 콜. 픽업·완료는 라이더가 API로 알린다 |
+
+- 주문 상태: `CREATED → DISPATCHING → RIDER_ASSIGNED → PICKED_UP → DELIVERED`
+- 종료 상태: `CANCELLED`(라이더 배정 전 사용자 취소). 배차 마감이 없으므로 실패 상태는 없다
+
+## 기술 스택
+
+- Java 21, Spring Boot 4.1.0, Spring Cloud 2025.1.2
+- Gradle 멀티모듈 (Groovy DSL)
+- MySQL 8.x (PC에 설치된 것 사용, 서비스별 database 분리. database는 직접 한 번 만들고, 테이블은 JPA가 생성)
+- Redis 7, Kafka (KRaft): Docker Compose
+
+## 모듈
+
+| 모듈 | 포트 | 설명 |
+| --- | --- | --- |
+| `lib` | - | 공통: BaseEntity, BaseResponse, 예외 처리, JWT, Passport, 시큐리티 필터 |
+| `config-server` | 8888 | 설정 서버. 모든 서비스의 설정을 내려준다 |
+| `eureka-server` | 8761 | 서비스 디스커버리 |
+| `gateway-server` | 8000 | 외부 입구. JWT 검증 후 Passport 헤더 발급 |
+| `member-server` | 8081 | 손님(USER)·점주(OWNER)·라이더(RIDER) 가입·로그인, 토큰 재발급, 내 정보, 위치 좌표 |
+| `store-server` | 8082 | 가게·메뉴 조회, 주문 시점 가격 확인 (`store_db`) |
+| `order-server` | 8083 | 주문, 배차 요청 (`order_db`, Kafka) |
+| `coupon-server` | 8084 | 선착순 쿠폰 (`coupon_db`, Redis, Kafka) |
+| `dispatch-server` | 8085 | 배차 콜 경쟁: 라이더 전원에게 콜, 먼저 수락한 1명 배정, 열린 콜 조회 (`dispatch_db`, Redis, Kafka) |
+| `notification-server` | 8086 | WebSocket(STOMP `/ws`) 실시간 알림 (DB 없음, Redis, Kafka) |
+
+store·order·coupon·dispatch·notification은 현재 엔티티(인덱스 포함)와 설정까지만 있다. API는 아직 없다.
+
+## 테이블과 인덱스
+
+| DB | 테이블 | 인덱스·유니크 |
+| --- | --- | --- |
+| member_db | `p_member` | `email` 유니크 |
+| store_db | `p_store` | `idx_store_owner(owner_id)`, `idx_store_status(status)` |
+| store_db | `p_menu` | `idx_menu_store(store_id)` |
+| order_db | `p_order` | `uk_order_user_idempotency(user_id, idempotency_key)`, `idx_order_user_created(user_id, created_at)`, `idx_order_status(status)` |
+| order_db | `p_order_item` | `idx_order_item_order(order_id)` |
+| coupon_db | `p_coupon_policy` | `idx_coupon_policy_opens_at(opens_at)` |
+| coupon_db | `p_user_coupon` | `uk_user_coupon_policy_user(policy_id, user_id)`, `uk_user_coupon_event(event_id)`, `idx_user_coupon_user(user_id)` |
+| dispatch_db | `p_dispatch` | `uk_dispatch_order(order_id)`, `idx_dispatch_status_requested(status, requested_at)`, `idx_dispatch_rider_status(rider_id, status)` |
+| order·coupon·dispatch | `p_outbox` | `idx_outbox_status_created(status, created_at)` |
+| order·dispatch | `p_processed_event` | PK `event_id`, `idx_processed_event_processed_at(processed_at)` |
+
+## 인증 흐름
+
+1. 클라이언트 → 게이트웨이: `Authorization: Bearer {accessToken}`
+2. 게이트웨이: JWT 검증 → JWT는 지우고, 서명한 Passport 헤더 + 사용자 헤더(`User-Id`, `User-Role`)를 붙여 서비스로 전달
+3. 서비스: `PassportAuthenticationFilter`가 Passport 서명을 검증하고 SecurityContext에 사용자 설정
+4. 서비스 코드에서는 `SecurityUtils.getCurrentUserId()`로만 사용자 ID를 얻는다 (요청 본문 값 금지)
+
+게이트웨이를 거치지 않고 서비스를 직접 호출하면 Passport가 없어 401이 난다.
+
+## 설정 관리 (config-server)
+
+각 서비스의 `application.yml`에는 서비스 이름과 config-server 주소만 있다. 포트, DB, JWT·Passport 키, 게이트웨이 라우트는 전부 config-server가 내려준다.
+
+| 파일 | 받는 쪽 |
+| --- | --- |
+| `config-server/src/main/resources/config/application.yml` | 모든 서비스 공통 (Eureka 주소, JWT, Passport) |
+| `config-server/src/main/resources/config/{서비스 이름}.yml` | 해당 서비스 (같은 키는 이쪽이 우선) |
+
+- `config/` 폴더는 비밀값이 들어가므로 Git에 올리지 않는다 (`.gitignore`)
+- 처음 클론했다면 `config-server/config-example/`의 파일을 `config-server/src/main/resources/config/`로 복사한다
+- 설정을 바꾸면 config-server를 다시 빌드·재시작한 뒤 해당 서비스를 재시작한다 (classpath에서 읽기 때문)
+- 서비스 추가 시: `config/{서비스 이름}.yml`을 만들고, 서비스 `build.gradle`에 `spring-cloud-starter-config`를 넣는다
+
+## 실행 순서
+
+config-server → eureka-server → 나머지 순서로 띄운다. config-server가 없으면 다른 서버는 기동에 실패한다.
+
+처음 한 번 로컬 MySQL에 database를 만든다 (테이블은 서버가 뜰 때 JPA가 만든다).
+
+```sql
+CREATE DATABASE member_db;
+CREATE DATABASE store_db;
+CREATE DATABASE order_db;
+CREATE DATABASE coupon_db;
+CREATE DATABASE dispatch_db;
+```
+
+```bash
+# 1. 인프라 (Redis, Kafka)
+docker compose -f docker/docker-compose.yml up -d
+
+# 2. 서버 (IntelliJ에서 각 Application 실행, 또는)
+./gradlew :config-server:bootRun
+./gradlew :eureka-server:bootRun
+./gradlew :gateway-server:bootRun
+./gradlew :member-server:bootRun
+./gradlew :store-server:bootRun      # order, coupon, dispatch, notification도 같은 방식
+```
+
+- 설정 확인: http://localhost:8888/member-server/default
+
+- Eureka 화면: http://localhost:8761 (띄운 서버들이 모두 보이면 정상)
+- Kafka UI: http://localhost:8090
+
+## 동작 확인
+
+```bash
+# 회원가입 (role: USER / OWNER / RIDER)
+curl -X POST http://localhost:8000/api/members/signup \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user1@test.com","password":"password1"}'
+
+# 로그인 → accessToken, refreshToken
+curl -X POST http://localhost:8000/api/members/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"user1@test.com","password":"password1"}'
+
+# 내 정보
+curl http://localhost:8000/api/members/me -H "Authorization: Bearer {accessToken}"
+
+# 내 위치 변경 (손님: 배달받을 위치, 라이더: 현재 위치)
+curl -X PATCH http://localhost:8000/api/members/me/location \
+  -H "Authorization: Bearer {accessToken}" -H "Content-Type: application/json" \
+  -d '{"latitude":37.5665,"longitude":126.9780}'
+
+# 토큰 재발급
+curl -X POST http://localhost:8000/api/members/reissue-token \
+  -H "Content-Type: application/json" \
+  -d '{"refreshToken":"{refreshToken}"}'
+```
+
+## 환경 변수 (config 파일 안의 `${...}`, 기본값은 로컬용)
+
+| 변수 | 기본값 | 쓰는 곳 |
+| --- | --- | --- |
+| `CONFIG_SERVER_URL` | `http://localhost:8888` | config-server를 제외한 모든 서버 |
+| `JWT_SECRET` | 로컬용 문자열 | gateway, member (같은 값) |
+| `PASSPORT_SECRET` | 로컬용 문자열 | gateway, 모든 서비스 (같은 값) |
+| `EUREKA_URL` | `http://localhost:8761/eureka` | gateway, 서비스 |
+| `DB_HOST` / `DB_USER` / `DB_PASSWORD` | `localhost` / `root` / `root` | config-example의 member 설정. 실제 `config/member-server.yml`에는 본인 MySQL 계정을 직접 적는다 |
+
+## 규칙
+
+- database는 처음 한 번 직접 만든다 (`CREATE DATABASE member_db;`). 테이블은 JPA가 만든다. 서비스는 자기 database(URL에 적힌 것)만 쓰고 다른 서비스의 database를 조회하지 않는다
+- 테이블은 JPA가 엔티티를 보고 만든다. `ddl-auto`는 config-server의 `{서비스}.yml`에서 `${JPA_DDL_AUTO:create}`로 두며 (켤 때마다 테이블을 새로 만듦), 환경 변수 `JPA_DDL_AUTO`로 `create`/`create-drop`/`validate`/`none`으로 바꿀 수 있다
+- ID는 UUIDv7 (`@UuidGenerator(style = VERSION_7)`, DB는 `BINARY(16)`)
+- 관리 대상 테이블은 `BaseEntity`, 이력·이벤트성 테이블은 `BaseTimeEntity`
+- 예상된 실패는 `BusinessException(에러코드)` → WARN 한 줄. 예상 못 한 예외만 ERROR + 스택 트레이스
+- `/internal/**`는 서비스 간 호출 전용 (게이트웨이가 외부 요청을 막음)
