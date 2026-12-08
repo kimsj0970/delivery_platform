@@ -1,0 +1,18 @@
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
+  instance:
+    prefer-ip-address: true
+
+custom:
+  jwt:
+    secrets:
+      appkey: ${JWT_SECRET:change-me-to-random-value-at-least-32-bytes}
+    exp-time:
+      access: ${JWT_ACCESS_EXP_MS:1800000}
+      refresh: ${JWT_REFRESH_EXP_MS:1209600000}
+  passport:
+    issuer: gateway
+    secret: ${PASSPORT_SECRET:change-me-to-random-value}
+    allowed-skew-ms: 300000
