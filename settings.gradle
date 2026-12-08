@@ -1,0 +1,12 @@
+rootProject.name = 'delivery-platform'
+
+include("lib")
+include("config-server")
+include("eureka-server")
+include("gateway-server")
+include("member-server")
+include("store-server")
+include("order-server")
+include("coupon-server")
+include("dispatch-server")
+include("notification-server")
