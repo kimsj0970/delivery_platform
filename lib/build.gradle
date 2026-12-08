@@ -1,0 +1,18 @@
+plugins {
+    id 'java-library'
+}
+
+// 공통 모듈: 실행 jar가 아니라 각 서버가 가져다 쓰는 라이브러리
+// web / security / jpa는 compileOnly로 두고, 실제 의존성은 쓰는 서버가 직접 추가한다.
+// compileOnly로 두어야 모든 서버에게 다 주지 않고 import로 원하는 서버에서만 사용 가능하기 때문
+// (gateway는 WebFlux라 servlet·security가 따라 들어가면 안 되기 때문)
+dependencies {
+    compileOnly 'org.springframework.boot:spring-boot-starter-web'
+    compileOnly 'org.springframework.boot:spring-boot-starter-security'
+    compileOnly 'org.springframework.boot:spring-boot-starter-data-jpa'
+
+    // JWT 나중에 수정된 버전 나오면 올려야 함
+    api 'io.jsonwebtoken:jjwt-api:0.12.7'
+    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.7'
+    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.7'
+}
