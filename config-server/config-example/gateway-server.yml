@@ -1,0 +1,37 @@
+server:
+  port: 8000
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: member-server
+              uri: lb://member-server
+              predicates:
+                - Path=/api/members/**
+            - id: store-server
+              uri: lb://store-server
+              predicates:
+                - Path=/api/stores/**
+            - id: order-server
+              uri: lb://order-server
+              predicates:
+                - Path=/api/orders/**
+            - id: coupon-server
+              uri: lb://coupon-server
+              predicates:
+                - Path=/api/coupon-policies/**,/api/coupons/**,/api/admin/coupon-policies/**
+            - id: dispatch-server
+              uri: lb://dispatch-server
+              predicates:
+                - Path=/api/dispatches/**
+            - id: notification-server
+              uri: lb://notification-server
+              predicates:
+                - Path=/api/notifications/**
+            - id: notification-ws
+              uri: lb:ws://notification-server
+              predicates:
+                - Path=/ws/**
