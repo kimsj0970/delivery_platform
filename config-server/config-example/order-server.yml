@@ -25,6 +25,7 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       properties:
         "[enable.idempotence]": true
+        "[max.block.ms]": 3000
     consumer:
       group-id: order-server
       auto-offset-reset: earliest
@@ -33,3 +34,18 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
       ack-mode: manual
+
+custom:
+  client:
+    store:
+      connect-timeout-ms: 500
+      read-timeout-ms: 1000
+  kafka:
+    topics:
+      replicas: 1
+      order-events:
+        partitions: 3
+  outbox:
+    relay-interval-ms: 5000
+    relay-grace-ms: 5000
+    max-retry: 10
