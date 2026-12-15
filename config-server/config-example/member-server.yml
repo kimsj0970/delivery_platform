@@ -8,8 +8,15 @@ spring:
     password: ${DB_PASSWORD:root}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
+  # 목데이터: JPA가 테이블을 만든 뒤 resources/data.sql 실행
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+
   jpa:
     open-in-view: false
+    defer-datasource-initialization: true
     hibernate:
       ddl-auto: ${JPA_DDL_AUTO:create}
     properties:
