@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -50,6 +51,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ErrorResponse> handleHttpMessageNotReadableException(HttpMessageNotReadableException e, HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, "INVALID_BODY", "요청 본문을 읽을 수 없습니다.", request);
+    }
+
+    // 필수 헤더 누락 (Idempotency-Key 등)
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ErrorResponse> handleMissingRequestHeaderException(MissingRequestHeaderException e, HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "MISSING_HEADER", "필수 헤더가 없습니다: " + e.getHeaderName(), request);
     }
 
     // 타입 불일치 (UUID 파싱 실패 등)
