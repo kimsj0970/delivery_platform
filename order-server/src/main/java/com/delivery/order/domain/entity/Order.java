@@ -15,6 +15,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.UuidGenerator;
 
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 주문. 상태 전이는 UPDATE ... WHERE id = ? AND status = ? 조건부 변경으로만 한다.
@@ -64,14 +65,14 @@ public class Order extends BaseEntity {
     @Column(name = "total_amount", nullable = false)
     private int totalAmount;
 
-    // 주문 시점의 가게 위치 (store quote 결과 스냅샷)
+    // 픽업 위치 (생성 시 임의 좌표)
     @Column(name = "store_latitude", nullable = false)
     private Double storeLatitude;
 
     @Column(name = "store_longitude", nullable = false)
     private Double storeLongitude;
 
-    // 배달받을 위치
+    // 배달 위치 (생성 시 임의 좌표)
     @Column(name = "delivery_latitude", nullable = false)
     private Double deliveryLatitude;
 
@@ -82,22 +83,28 @@ public class Order extends BaseEntity {
     @Column(name = "idempotency_key", nullable = false, length = 64)
     private String idempotencyKey;
 
-    public static Order create(UUID userId, UUID storeId, int menuAmount, int deliveryFee,
-                               Double storeLatitude, Double storeLongitude,
-                               Double deliveryLatitude, Double deliveryLongitude,
-                               String idempotencyKey) {
+    // 픽업(가게)·배달 위치: 배차 대상 선정에 쓰지 않으므로 강남역 근처 임의 좌표로 넣는다 (약 ±1km)
+    private static final double BASE_LATITUDE = 37.4979;
+    private static final double BASE_LONGITUDE = 127.0276;
+    private static final double LOCATION_RANGE = 0.01;
+
+    public static Order create(UUID userId, UUID storeId, int menuAmount, String idempotencyKey) {
         Order order = new Order();
         order.userId = userId;
         order.storeId = storeId;
         order.status = OrderStatus.CREATED;
         order.menuAmount = menuAmount;
-        order.deliveryFee = deliveryFee;
-        order.totalAmount = menuAmount + deliveryFee;
-        order.storeLatitude = storeLatitude;
-        order.storeLongitude = storeLongitude;
-        order.deliveryLatitude = deliveryLatitude;
-        order.deliveryLongitude = deliveryLongitude;
+        order.deliveryFee = 3000; // 배달비 고정
+        order.totalAmount = menuAmount + 3000;
+        order.storeLatitude = randomAround(BASE_LATITUDE);
+        order.storeLongitude = randomAround(BASE_LONGITUDE);
+        order.deliveryLatitude = randomAround(BASE_LATITUDE);
+        order.deliveryLongitude = randomAround(BASE_LONGITUDE);
         order.idempotencyKey = idempotencyKey;
         return order;
+    }
+
+    private static double randomAround(double base) {
+        return base + ThreadLocalRandom.current().nextDouble(-LOCATION_RANGE, LOCATION_RANGE);
     }
 }
