@@ -119,6 +119,28 @@ docker compose -f docker/docker-compose.yml up -d
 - Eureka 화면: http://localhost:8761 (띄운 서버들이 모두 보이면 정상)
 - Kafka UI: http://localhost:8090
 
+## 목데이터 (로컬)
+
+member-server와 store-server는 뜰 때 `src/main/resources/data.sql`을 실행해 목데이터를 넣는다.
+`ddl-auto: create`라 켤 때마다 테이블이 새로 만들어지고 목데이터도 다시 들어간다 (`spring.sql.init.mode: always` + `spring.jpa.defer-datasource-initialization: true`로 JPA가 테이블을 만든 뒤 실행).
+`ddl-auto`를 `update`로 바꾸면 이미 있는 데이터와 겹쳐 에러가 나므로, 그때는 `spring.sql.init.mode: never`로 끈다.
+
+| 계정 | 역할 | 수 | 비밀번호 |
+| --- | --- | --- | --- |
+| `owner1~3@test.com` | OWNER (가게 1~3의 점주) | 3 | `password1` |
+| `user1~5@test.com` | USER (강남역 근처 배달 위치) | 5 | `password1` |
+| `rider1~10@test.com` | RIDER | 10 | `password1` |
+| `admin1@test.com` | ADMIN (쿠폰 정책 등록용, 회원가입으로는 못 만듦) | 1 | `password1` |
+
+| 가게 | 점주 | 메뉴 5개 |
+| --- | --- | --- |
+| 강남 치킨 | owner1 | 후라이드·양념·간장 치킨, 치즈볼, 콜라 |
+| 선릉 피자 | owner2 | 페퍼로니·포테이토·불고기 피자, 스파게티, 코울슬로 |
+| 역삼 분식 | owner3 | 떡볶이, 순대, 튀김, 김밥, 라면 |
+
+- ID는 고정 UUIDv7이다. store의 `owner_id`는 member `data.sql`의 점주 ID와 같은 값을 쓴다.
+- 부하 테스트용 대량 데이터(손님 5,000명, 라이더 99명 등)는 k6 준비 단계에서 따로 넣는다.
+
 ## 동작 확인
 
 ```bash
