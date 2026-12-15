@@ -51,22 +51,18 @@ public class Store extends BaseEntity {
     @Column(name = "longitude", nullable = false)
     private Double longitude;
 
-    @Column(name = "min_order_amount", nullable = false)
-    private int minOrderAmount;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, columnDefinition = "VARCHAR(20)")
     private StoreStatus status;
 
     public static Store create(UUID ownerId, String name, String address,
-                               Double latitude, Double longitude, int minOrderAmount) {
+                               Double latitude, Double longitude) {
         Store store = new Store();
         store.ownerId = ownerId;
         store.name = name;
         store.address = address;
         store.latitude = latitude;
         store.longitude = longitude;
-        store.minOrderAmount = minOrderAmount;
         store.status = StoreStatus.OPEN;
         return store;
     }
