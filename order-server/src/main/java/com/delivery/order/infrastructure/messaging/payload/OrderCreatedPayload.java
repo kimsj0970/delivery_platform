@@ -11,7 +11,6 @@ import java.util.UUID;
  * 페이로드는 Kafka로 나가는 이벤트별 메시지 본문(DTO)을 모아두는 곳
  * OrderCreated 내용.
  *  - dispatch: 배차 생성에 픽업 위치(가게)·배달 위치가 필요하다
- *  - notification: 주문자(userId)에게 "주문 접수" 알림
  */
 public record OrderCreatedPayload(
         UUID orderId,
