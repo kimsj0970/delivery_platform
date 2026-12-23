@@ -27,3 +27,7 @@ config-server/src/main/resources/
 
 # 정리용 임시 폴더 (수동 삭제 예정)
 _to_delete/
+
+# 부하 테스트 산출물 (토큰, 결과 리포트)
+load-test/tokens.csv
+load-test/results/
