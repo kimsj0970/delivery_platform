@@ -70,8 +70,7 @@ configure([
         project(':store-server'),
         project(':order-server'),
         project(':coupon-server'),
-        project(':dispatch-server'),
-        project(':notification-server')
+        project(':dispatch-server')
 ]) {
     apply plugin: 'org.springframework.boot'
 }
