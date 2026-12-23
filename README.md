@@ -22,9 +22,48 @@
 | 라이더 출근·퇴근 상태, 앱 연결 확인, 콜 거절·픽업 전 취소 | 테스트 목적은 주문(결제) 직후 한꺼번에 몰리는 콜 수락 경쟁뿐이다 | 역할이 RIDER인 회원 전원에게 콜. 라이더는 수락만 한다 |
 | 배차 마감(15분 동안 아무도 수락하지 않으면 실패)과 지연 배달 우선순위 | 실제 서비스라면 오래 밀린 배달은 배달비를 올리는 등으로 우선순위를 높이겠지만, 이 프로젝트는 트래픽(수락 몰림) 재현이 목적이라 뺐다. 라이더 전원에게 콜이 가므로 부하 테스트에서는 대부분 바로 수락된다 | 아무도 수락하지 않은 주문은 `DISPATCHING`으로 남는다. 사용자는 배정 전까지 취소할 수 있다 |
 | 조리 완료 예상 시간, 픽업·도착 예상 시간(ETA) | 시간 계산 로직만 늘고 수락 경쟁과 관계가 없다. 조리 시간을 기다리면 콜이 늦게 나가 경쟁 상황도 흐려진다 | 주문 즉시 콜. 픽업·완료는 라이더가 API로 알린다 |
+| notification 서비스 (웹소켓 실시간 알림) | 실제 서비스라면 새 콜을 라이더에게, 배정·배달 상태를 손님에게 바로 알리기 위해 앱과 웹소켓을 연결해 두고 알림을 보내는 서버가 필요하다. 이 프로젝트는 요청이 몰릴 때 쿠폰 발급과 콜 수락 로직이 어디까지 버티는지 확인하는 부하 테스트가 목적이고 알림을 받을 앱 화면도 없어서 뺐다 | 라이더는 `GET /api/dispatches/open`으로 콜을 조회한다. 부하 테스트에서는 k6가 수락 API를 직접 동시에 호출한다. 필요해지면 `order.events`·`dispatch.events`를 받는 서버만 추가하면 된다 |
 
 - 주문 상태: `CREATED → DISPATCHING → RIDER_ASSIGNED → PICKED_UP → DELIVERED`
 - 종료 상태: `CANCELLED`(라이더 배정 전 사용자 취소). 배차 마감이 없으므로 실패 상태는 없다
+
+## 동시성 제어 방식 (낙관적 락을 쓰지 않는 이유)
+
+배차 수락과 선착순 쿠폰은 **Redis Lua로 먼저 판정하고, DB 조건부 UPDATE로 최종 확정**한다. JPA 낙관적 락(`@Version`)과 비관적 락(`SELECT ... FOR UPDATE`)은 쓰지 않는다.
+
+```
+라이더 수천 명 이상 동시 수락
+  → Redis Lua (한 번에 하나씩 원자 실행): 1명만 1(승리), 나머지 전원은 0(이미 배정)
+  → 승자 1명만 DB: UPDATE p_dispatch SET rider_id=?, status='ASSIGNED'
+                     WHERE id=? AND status='OFFERING'   (1행이면 확정)
+  → DB에서 졌으면(드묾) 정리 Lua로 Redis 표시를 되돌린다
+```
+
+| 방식 | 수천 명 이상이 한 건에 몰릴 때 | 판단 |
+| --- | --- | --- |
+| 비관적 락 | 승자 외 전원이 행 잠금을 기다리며 DB 커넥션을 쥠 → 커넥션 풀 고갈, 다른 API까지 멈춤 | 사용 안 함 |
+| 낙관적 락 | 전원이 읽고 UPDATE 시도, 승자 외 전원은 예외 + 롤백. 같은 행 UPDATE는 행 잠금 앞에 줄을 서므로 커넥션 대기도 생김. 행 하나의 버전만 봐서 "라이더당 동시 배달 3건" 같은 여러 행에 걸친 규칙을 못 지킴 | 사용 안 함 |
+| **Redis Lua + 조건부 UPDATE** | 경쟁은 Redis 메모리에서 끝나고 DB에는 승자 1명만 감. 배정 여부·취소 여부·라이더 건수를 스크립트 하나에서 원자적으로 확인 | **사용** |
+
+- 낙관적 락은 결과가 틀리지는 않지만, "충돌이 드물다"는 전제의 도구라 충돌이 몰리면 헛일(읽기·UPDATE·롤백)과 커넥션 대기가 쌓인다.
+- 조건부 UPDATE(`WHERE status='OFFERING'`)는 상태 값을 버전처럼 쓰는 낙관적 방식의 SQL 한 줄 버전이다. 진 쪽은 예외 없이 0행만 받는다.
+- DB 조건부 UPDATE·유니크 제약은 **최종 방어선**이다. Redis가 틀려도(장애·데이터 유실) 두 명 배정이나 수량 초과는 DB가 막는다.
+
+### Redis 단일 장애 지점 대비: Sentinel 자동 전환
+
+Redis가 한 대면 죽는 순간 배차 수락과 쿠폰 발급이 멈춘다. 그래서 Redis를 여러 대로 두고 Sentinel로 자동 전환한다.
+
+```
+[Redis 주] ──복제──▶ [Redis 복제본]
+      ▲ 감시 (Sentinel 3대, 2대 이상 동의하면 장애로 확정)
+주가 죽으면 → 복제본을 새 주로 승격 → Spring이 Sentinel에게 새 주를 물어 자동 재연결
+```
+
+- 구성: 주 1 + 복제본 1 + Sentinel 3. Spring은 `spring.data.redis.sentinel.master`, `nodes`만 설정하면 되고 코드는 그대로다.
+- 전환에는 수 초가 걸리고, 그동안의 요청은 바로 실패 응답(Redis 타임아웃 짧게)을 받는다. DB로 우회하지 않는다.
+- 복제가 비동기라 전환 직전 몇 건이 유실될 수 있다 → DB 최종 방어선이 결과를 지킨다. 복구 후에는 DB 기준으로 Redis 값을 다시 채운다.
+- 로컬 주의: 서버를 PC에서 직접 띄우면 Sentinel이 알려 주는 Docker 내부 IP로 접속하지 못한다. announce-ip 설정을 맞추거나 서버도 Docker에서 띄운다.
+- 개발은 Redis 1대로 하고, Sentinel 구성은 장애 실험(부하 중 주 Redis 강제 종료 → 전환 시간, 실패 건수, 배정·발급 수 정확성 확인) 단계에서 docker-compose 별도 프로필로 추가한다.
 
 ## 기술 스택
 
@@ -46,9 +85,8 @@
 | `order-server` | 8083 | 주문, 배차 요청 (`order_db`, Kafka) |
 | `coupon-server` | 8084 | 선착순 쿠폰 (`coupon_db`, Redis, Kafka) |
 | `dispatch-server` | 8085 | 배차 콜 경쟁: 라이더 전원에게 콜, 먼저 수락한 1명 배정, 열린 콜 조회 (`dispatch_db`, Redis, Kafka) |
-| `notification-server` | 8086 | WebSocket(STOMP `/ws`) 실시간 알림 (DB 없음, Redis, Kafka) |
 
-store·order·coupon·dispatch·notification은 현재 엔티티(인덱스 포함)와 설정까지만 있다. API는 아직 없다.
+store는 가게·메뉴 조회, order는 주문 생성, dispatch는 콜 조회·수락·픽업·완료 API가 있다. 주문 조회·취소는 아직 없고, coupon은 엔티티(인덱스 포함)와 설정까지만 있다.
 
 ## 테이블과 인덱스
 
@@ -111,7 +149,7 @@ docker compose -f docker/docker-compose.yml up -d
 ./gradlew :eureka-server:bootRun
 ./gradlew :gateway-server:bootRun
 ./gradlew :member-server:bootRun
-./gradlew :store-server:bootRun      # order, coupon, dispatch, notification도 같은 방식
+./gradlew :store-server:bootRun      # order, coupon, dispatch도 같은 방식
 ```
 
 - 설정 확인: http://localhost:8888/member-server/default

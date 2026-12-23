@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.cloud.client.loadbalancer.LoadBalanced;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.support.RestClientAdapter;
@@ -25,6 +26,14 @@ import java.time.Duration;
  */
 @Configuration
 public class HttpClientConfig {
+
+    // 일반 빌더. 이게 없으면 Eureka 클라이언트가 아래의 @LoadBalanced 빌더를 가져다 써서
+    // Eureka 서버 주소(localhost)를 서비스 이름으로 해석해 등록에 실패한다
+    @Bean
+    @Primary
+    public RestClient.Builder restClientBuilder() {
+        return RestClient.builder();
+    }
 
     // 서비스 이름(lb)으로 호출하는 RestClient의 공통 빌더. 클라이언트마다 clone()해서 쓴다
     @Bean

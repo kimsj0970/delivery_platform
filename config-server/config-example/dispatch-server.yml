@@ -21,6 +21,8 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      # Redis가 느리거나 죽었을 때 오래 기다리지 않고 바로 503
+      timeout: 200ms
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
@@ -30,6 +32,7 @@ spring:
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
       properties:
         "[enable.idempotence]": true
+        "[max.block.ms]": 3000
     consumer:
       group-id: dispatch-server
       auto-offset-reset: earliest
@@ -38,3 +41,22 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
       ack-mode: manual
+
+custom:
+  dispatch:
+    # 라이더 한 명이 동시에 진행할 수 있는 배달 수 (수락 Lua에서 확인)
+    rider-active-limit: 3
+  kafka:
+    topics:
+      replicas: 1
+      order-events:
+        partitions: 3
+      dispatch-events:
+        partitions: 3
+    consumer:
+      retry-interval-ms: 1000
+      max-retries: 3
+  outbox:
+    relay-interval-ms: 5000
+    relay-grace-ms: 5000
+    max-retry: 10

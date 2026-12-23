@@ -1,6 +1,7 @@
 package com.delivery.order.infrastructure.config;
 
 import com.delivery.order.infrastructure.messaging.KafkaTopics;
+import lib.messaging.consumer.KafkaConsumerSupport;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -22,6 +23,18 @@ public class KafkaTopicConfig {
             @Value("${custom.kafka.topics.replicas:1}") int replicas
     ) {
         return TopicBuilder.name(KafkaTopics.ORDER_EVENTS)
+                .partitions(partitions)
+                .replicas(replicas)
+                .build();
+    }
+
+    // order가 받는 dispatch.events의 DLT (원래 토픽과 같은 파티션 번호로 보내므로 파티션 수를 맞춘다)
+    @Bean
+    public NewTopic dispatchEventsDltTopic(
+            @Value("${custom.kafka.topics.dispatch-events.partitions:3}") int partitions,
+            @Value("${custom.kafka.topics.replicas:1}") int replicas
+    ) {
+        return TopicBuilder.name(KafkaTopics.DISPATCH_EVENTS + KafkaConsumerSupport.DLT_SUFFIX)
                 .partitions(partitions)
                 .replicas(replicas)
                 .build();
