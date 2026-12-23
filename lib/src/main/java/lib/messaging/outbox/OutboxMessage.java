@@ -1,4 +1,4 @@
-package com.delivery.order.infrastructure.messaging;
+package lib.messaging.outbox;
 
 import java.util.UUID;
 
