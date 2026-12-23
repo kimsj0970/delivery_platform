@@ -1,4 +1,4 @@
-package com.delivery.order.infrastructure.messaging;
+package lib.messaging.outbox;
 
 // outbox 발행 상태
 public enum OutboxStatus {
