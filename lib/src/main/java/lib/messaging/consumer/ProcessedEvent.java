@@ -1,4 +1,4 @@
-package com.delivery.order.infrastructure.messaging;
+package lib.messaging.consumer;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
