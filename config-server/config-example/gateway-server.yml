@@ -27,11 +27,3 @@ spring:
               uri: lb://dispatch-server
               predicates:
                 - Path=/api/dispatches/**
-            - id: notification-server
-              uri: lb://notification-server
-              predicates:
-                - Path=/api/notifications/**
-            - id: notification-ws
-              uri: lb:ws://notification-server
-              predicates:
-                - Path=/ws/**
